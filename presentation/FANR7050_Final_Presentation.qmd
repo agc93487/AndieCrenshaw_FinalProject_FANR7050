@@ -1,0 +1,72 @@
+---
+title: "FANR7050 Final Project Presentation"
+author: "Andie Crenshaw"
+format:
+  revealjs:
+    slide-number: true
+    theme: default
+    embed-resources: true
+---
+
+## Introduction
+
+- Urbanization can alter aquatic biodiversity by decreasing species richness
+
+- Ponds/wetlands provide many ecosystem services and support diverse aquatic communities
+
+- 68 ponds sampled in Madison, WI and classified as Rural, Urban or Greenspace based on adjacent land use
+
+- Vertebrates, macro-invertebrates and aquatic plants were surveyed at each pond
+
+- From this data set, I was interested in evaluating species richness at ponds across the three classifications of adjacent land (Rural, Urban, Greenspace)
+
+## Figure 1
+
+```{r}
+#read in csv and load required packages
+library(here)
+library(readr)
+library(tidyverse)
+CFLdataset2022 <- read_csv(here("data/raw/CFLdataset2022.csv"))
+
+#filter data to get total richness by pond type and prop of land developed within 200m 
+pond_data <- CFLdataset2022 %>%
+  group_by(Site.Code, Pond.Type) %>%
+  summarise(
+    richness = mean(Total.Rich, na.rm = TRUE),
+    developed = mean(Developed200m, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+#plot for development around ponds and species richness
+ggplot(pond_data, aes(x = developed, y = richness)) +
+  geom_point(aes(color = Pond.Type), size = 3, alpha = 0.8) +
+  geom_smooth(method = "lm", se = TRUE, color = "black") +
+  labs(
+    x = "Proportion of developed land within 200 m",
+    y = "Mean species richness",
+    title = "Species Richness Along an Urbanization Gradient"
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(size = 20, face = "bold"),
+    axis.title = element_text(size = 15),
+    axis.text = element_text(size = 15),
+    legend.title = element_text(size = 16),
+    legend.text = element_text(size = 15)
+  )
+```
+
+## Conclusions
+
+- Higher species richness seen in rural ponds, while urban ponds had the lowest species richness
+
+- Species richness generally decreased as surrounding developed land increased.
+
+- Greenspace ponds showed intermediate richness, suggesting natural greenspaces may help maintain biodiversity.
+
+- Greenspace protection and reducing urban impacts to ponds/wetlands may help in conservation of aquatic biodiversity
+
+## Citations
+
+Trovillion, D. and E. Sauer. 2023. Survey of pond habitats and aquatic diversity of Madison, Wisconsin from May to Aug 2019 and 2020 Data Set ver 2. Environmental Data Initiative. https://doi.org/10.6073/pasta/262866936bb8cffb3ff1d9faa9a04a93 (Accessed 2026-11-23).

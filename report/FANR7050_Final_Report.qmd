@@ -1,0 +1,288 @@
+---
+title: "FANR7050 Final Report"
+author: "Andie Crenshaw"
+date: "`r Sys.Date()`"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+editor: visual
+execute: 
+  echo: FALSE
+---
+
+### Data Summary and Exploration
+
+```{r}
+#read in csv and load required packages
+library(here)
+library(readr)
+library(tidyverse)
+library(dplyr)
+library(ggplot2)
+library(knitr)
+
+CFLdataset2022 <- read_csv(here("data/raw/CFLdataset2022.csv"))
+
+```
+
+The CFL 2022 Dataset is from a data package summary titled "Survey of pond habitats and aquatic diversity of Madison, Wisconsin from May to Aug 2019 and 2020" by D. Trovillion and E. Sauer. This data was collected to investigate the changes in local species richness and community composition as a result of urbanization. This data sets contains `r nrow(CFLdataset2022)` observations across `r n_distinct(CFLdataset2022$Site.Code)` unique ponds. Data was collected in `r n_distinct(CFLdataset2022$Round)` rounds of sampling. Ponds were classified into `r n_distinct(CFLdataset2022$Pond.Type)` categories;`r unique(CFLdataset2022$Pond.Type)`. The data set contains `r ncol(CFLdataset2022)` columns. However, for this report I was interested in exploring how species richness varies across ponds in rural, green space and urban settings.
+
+The data was inspected to evaluate structure, column names, column types, missing values and duplicate observations. Any observation with missing values for either site code, pond type or total richness were filtered out of the data set for analysis. The date column was originally a character class which was then changed to a date character class.
+
+Then, the data was subsetted to columns that were relevant to quantifying species richness in terms of development and pond type. I subsetted the data to columns such as pont type, total richness, and developement within 200m. The observations were grouped by each pond so that the mean species richness, habitat complexity and development could be calculated for each of the ponds. Classifications for ponds were then converted to factors with three levels (rural, green space, urban) to maintain this order when creating tables and figures.
+
+A box plot was created to visualize differences in species richness across the three pond classifications. Then, a scatter plot with a trend line was created to visualize how species richness changes across an urbanization gradient. A table was created to show the calculations associated with each pond classification in regards to species richness, habitat complexity, development and number of ponds.
+
+### Inspecting the Data
+
+```{r}
+#number of observations in data set
+nrow(CFLdataset2022)
+
+#column names and types
+#glimpse(CFLdataset2022)
+head(CFLdataset2022)
+
+#check missing values
+CFLdataset2022 %>%
+  summarise(across(everything(), ~sum(is.na(.))))
+
+#check for duplicate observations
+CFLdataset2022 %>%
+  summarise(
+    duplicate_rows = sum(duplicated(.)),
+    duplicate_site_round = sum(duplicated(SiteRound))
+  )
+
+#check pond classifications and number of surveys per classification
+count(CFLdataset2022,Pond.Type)
+
+#unique ponds
+CFLdataset2022 %>%
+  distinct(Site.Code, Pond.Type) %>%
+  count(Pond.Type)
+
+#survey rounds and samples per round
+count(CFLdataset2022, Round)
+
+#number of ponds in study
+n_distinct(CFLdataset2022$Site.Code)
+```
+
+### Data Cleaning
+
+```{r}
+#change date column from chr to date
+class(CFLdataset2022$Date)
+CFLdataset2022 <- CFLdataset2022 %>% #
+  mutate(
+    Date = as.Date(Date, format = "%Y-%m-%d")
+  ) %>%
+  filter(
+    !is.na(Site.Code),
+    !is.na(Pond.Type),
+    !is.na(Total.Rich)
+  )
+#check that chr was changed to date
+class(CFLdataset2022$Date)
+```
+
+### Ordering Factors
+
+```{r}
+#make pond type a factor and order the factor how I want it displayed in graphs and tables
+CFLdataset2022 <- CFLdataset2022 %>%
+  mutate(
+    Pond.Type = factor(Pond.Type, levels = c("Rural", "Green Space", "Urban")))
+
+#check factor levels
+levels(CFLdataset2022$Pond.Type)
+```
+
+### Sub-setting Data and Selecting Columns
+
+```{r}
+#subset data for analysis to rows with richness info, land within 200m of ponds and habitat complexity
+analysis_data <- CFLdataset2022 %>% 
+  select(Site.Code, SiteRound, Round, Date, Pond.Type, Total.Rich,Total.Rich.Native, Plant.Rich, Invert.Rich, Fish.Rich, Developed200m, Forest200m, Lawn200m, Hab.Complexity, Inv.Fish.P)
+
+#filter to first 2 survey rounds
+early_surveys <- analysis_data %>%
+  filter(Round %in% c(1, 2))
+
+#filter to last 2 survey rounds
+late_surveys <- analysis_data %>%
+  filter(Round %in% c(3, 4))
+```
+
+### Creating New Columns
+
+```{r}
+# calculate mean overall richness, mean native richness, mean development, mean habitat complexity for each pond
+pond_summary <- analysis_data %>%
+  group_by(Site.Code, Pond.Type) %>%
+  summarise(
+    mean_richness = mean(Total.Rich, na.rm = TRUE),
+    mean_native_richness = mean(Total.Rich.Native, na.rm = TRUE),
+    mean_developed = mean(Developed200m, na.rm = TRUE),
+    mean_habitat_complexity = mean(Hab.Complexity, na.rm = TRUE),
+    .groups = "drop") %>%
+  mutate(
+    developed_percent = mean_developed * 100)
+```
+
+### Joining Data sets
+
+```{r}
+#subset to pond richness data set
+richness_data <- CFLdataset2022 %>%
+  select(Site.Code, Total.Rich, Plant.Rich, Invert.Rich)
+
+#subset to pond characteristics data set
+pond_characteristics <- CFLdataset2022 %>%
+  select(Site.Code, Pond.Type, Developed200m, Hab.Complexity) %>%
+  distinct(Site.Code, .keep_all = TRUE)
+
+#join subsetted datasets
+combined_data <- left_join(
+  richness_data,
+  pond_characteristics,
+  by = "Site.Code")
+
+#check that the join worked
+dim(combined_data)
+```
+
+### Creating Function (+ if statement + for loop))
+
+```{r}
+# Creating function that classifies an entry as high richness or low richness based off specified cutoff level
+richness_class <- function(richness, cutoff) {
+  if (is.na(richness)) {
+    "Missing"
+  } else if (richness >= cutoff) {
+    "Higher richness"
+  } else {
+    "Lower richness"
+  }
+}
+
+#cutoff classification (median)
+richness_cutoff <- median(
+  pond_summary$mean_richness,
+  na.rm = TRUE
+)
+
+#use the function to classify richness categories for each pond using for loop
+##empty column to store richness classifications
+pond_summary$richness_category <- NA_character_
+##loop through each pond in pond_summary data
+for (i in 1:nrow(pond_summary)) {
+  pond_summary$richness_category[i] <- richness_class(
+    pond_summary$mean_richness[i],
+    cutoff = richness_cutoff)}
+##ponds in each category
+count(pond_summary, richness_category)
+```
+
+### Summarizing Data by Group
+
+```{r}
+#summarize richness and habitat characteristics by eachpond type
+richness_by_type <- pond_summary %>%
+  group_by(Pond.Type) %>%
+  summarise(
+    Number_of_Ponds = n(),
+    Mean_Richness = mean(mean_richness, na.rm = TRUE),
+    SD_Richness = sd(mean_richness, na.rm = TRUE),
+    Minimum_Richness = min(mean_richness, na.rm = TRUE),
+    Maximum_Richness = max(mean_richness, na.rm = TRUE),
+    Mean_Developed_Percent = mean(developed_percent, na.rm = TRUE),
+    Mean_Habitat_Complexity = mean(mean_habitat_complexity, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+#view richness by pond type
+richness_by_type
+```
+
+## Figures and Tables
+
+```{r}
+#boxplot of mean richness by pond classification
+plot1 <- ggplot(
+  pond_summary,
+  aes(x = Pond.Type, y = mean_richness, fill = Pond.Type)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(
+    color = "black",
+    width = 0.15,
+    alpha = 0.7,
+    size = 1.5) +
+  labs(
+    x = "Pond type",
+    y = "Mean species richness",
+    title = "Species Richness by Pond Classification") +
+  scale_fill_manual(values = c(
+    "Green Space" = "lightgreen",
+    "Rural" = "blue",
+    "Urban" = "red" )) +
+  theme_classic() +
+  theme(
+    plot.caption = element_text(
+      hjust = 0,
+      size = 9,
+      margin = margin(t = 10),
+      lineheight = 1.2),plot.margin = margin(t = 10, r = 30, b = 20, l = 15)
+  )
+plot1
+```
+
+*Figure 1.Distribution of the mean species richness across rural, green space, and urban ponds. Each point represents an individual pond.*
+
+```{r}
+#scatterplot of surrounding development and species richness
+plot2 <- ggplot(
+  pond_summary,
+  aes(x = mean_developed, y = mean_richness)) +
+  geom_point(
+    aes(color = Pond.Type),
+    size = 3,
+    alpha = 0.8) +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "black") +
+  labs(
+    x = "Proportion of developed land within 200 m",
+    y = "Mean species richness",
+    title = "Species Richness Along an Urbanization Gradient") +
+  theme_classic()+
+  theme(
+    plot.caption = element_text(
+      hjust = 0,
+      size = 9))
+plot2
+
+```
+
+*Figure 2.Relationship between the proportion of developed land within 200m of each pond and mean species richness. Each point represents an individual pond and is classified by pond type based on color. The trendline shows an overall negative linear relationship.*
+
+```{r}
+# Create table
+kable(richness_by_type,digits = 2,caption = "Mean species richness and habitat characteristics by pond type.")
+```
+
+## Main Takeaways
+
+Mean species richness varied among the three pond classifications. The box plot indicated that species richness varied across rural, green space and urban ponds. Species richness was highest at ponds classified as rural, followed by ponds labeled as green space. Ponds that were classified as rural exhibited the lowest species richness.
+
+The scatter plot evaluating species richness along an urbanization gradient indicated an overall negative trend where as developed land withing 200m of a pond increased, mean species richness decreased. However, there was a significant amount of variation among points. More information and statistical analysis is needed to verify relationships between these variables. Though the relationship may be weak, it still may suggest that development surrounding ponds may negatively impact species richness in ponds.
+
+The summary table contains information regarding species richness, habitat complexity, and land development across the three pond classification types.
+
+## Citations
+
+Trovillion, D. and E. Sauer. 2023. Survey of pond habitats and aquatic diversity of Madison, Wisconsin from May to Aug 2019 and 2020 Data Set ver 2. Environmental Data Initiative. https://doi.org/10.6073/pasta/262866936bb8cffb3ff1d9faa9a04a93 (Accessed 2026-11-23).
